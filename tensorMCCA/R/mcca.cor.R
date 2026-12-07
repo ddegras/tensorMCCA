@@ -4,11 +4,18 @@ mcca.cor <- function(x, r = 1L, w = 1, ortho = c("score", "weight"),
 	control = list(), verbose = FALSE)
 {
 
+
+## Match arguments
+ortho <- match.arg(ortho)
+optim <- match.arg(optim)
+if (is.character(init)) 	
+	init <- match.arg(init)
+sweep <- match.arg(sweep)
+
 ## Check arguments
-check.arguments(x = x, w = w, 
-	v = if (is.list(init)) init else NULL)
 r <- as.integer(r)
-stopifnot(r > 0)
+check.arguments(x = x, r = r, w = w, ortho = ortho, optim = optim, 
+	v = if (is.list(init)) init else NULL, objective = "cor")
 
 ## Data dimensions
 m <- length(x) 
@@ -29,12 +36,6 @@ w <- if (length(w) == 1) {
 	(w + t(w)) / 2
 }
 
-## Match other arguments
-ortho <- match.arg(ortho)
-optim <- match.arg(optim)
-if (is.character(init)) 	
-	init <- match.arg(init)
-sweep <- match.arg(sweep)
 if (optim %in% c("grad.scale", "grad.rotate") && r > 1 &&
 	ortho == "score")
 	stop("The gradient-based methods do not support orthogonality ",
