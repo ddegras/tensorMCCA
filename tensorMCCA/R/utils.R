@@ -45,6 +45,7 @@ tnsr.rk1.cp <- function(v1, v2 = NULL)
 stopifnot(is.list(v1))
 stopifnot(is.null(v2) || is.list(v2))
 stopifnot(is.null(v2) || length(v1) == length(v2))
+if (length(v1) == 0) return(1)
 
 cpfun <- function(x, y) sum(x * y)
 if (is.null(v2)) {
