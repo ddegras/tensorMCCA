@@ -5,17 +5,28 @@ mcca.cov <- function(x, r = 1L, w = NULL, scope = c("block", "global"),
 	verbose = FALSE)
 {
 
+## Match arguments
+scope <- match.arg(scope)
+ortho <- match.arg(ortho)
+optim <- match.arg(optim)
+sweep <- match.arg(sweep)
+if (is.character(init)) 
+	init <- match.arg(init)
+
 ## Check arguments
-check.arguments(x = x, w = w, 
-	v = if (is.list(init)) init else NULL)
 r <- as.integer(r)
-stopifnot(r > 0)
+check.arguments(x = x, r = r, w = w, scope = scope, ortho = ortho,
+	optim = optim, init = init, v = if (is.list(init)) init else NULL,
+	objective = "cov")
+
+## Matricize any vector dataset
+for (i in seq_along(x)) { 
+	if (is.vector(x[[i]])) 
+		dim(x[[i]]) <- c(1, length(x[[i]]))
+}
 
 ## Data dimensions
 m <- length(x)
-for (i in 1:m) { # matricize any vector dataset
-	if (is.vector(x[[i]])) dim(x[[i]]) <- c(1, length(x[[i]]))
-}
 dimx <- lapply(x, dim)
 d <- sapply(dimx, length) - 1L 
 p <- mapply(head, dimx, d, SIMPLIFY = FALSE)
@@ -29,21 +40,17 @@ w <- if (is.null(w)) {
 } else {
 	(w + t(w)) / 2 
 }
+separable.w <- (qr(w)$rank == 1)
 
-## Match other arguments
-scope <- match.arg(scope)
-ortho <- match.arg(ortho)
-optim <- match.arg(optim)
-if (is.character(init)) 
-	init <- match.arg(init)
-sweep <- match.arg(sweep)
-if (optim %in% c("grad.scale", "grad.rotate") && r > 1 &&
-	(ortho == "score" || scope == "global"))
-	stop("The gradient-based methods do not support orthogonality ",
-	"constraints on canonical scores nor do they support global ",
-	"orthogonality constraints. If 'optim' is set to 'grad.scale' ",
-	"or 'grad.rotate', please either set 'r = 1' or set ",
-	"'ortho = weight' and 'scope = block'.")
+
+## PUT THE LINES BELOW INSIDE OF 'check.arguments'
+# if (optim %in% c("grad.scale", "grad.rotate") && r > 1 &&
+	# (ortho == "score" || scope == "global"))
+	# stop("The gradient-based methods do not support orthogonality ",
+	# "constraints on canonical scores nor do they support global ",
+	# "orthogonality constraints. If 'optim' is set to 'grad.scale' ",
+	# "or 'grad.rotate', please either set 'r = 1' or set ",
+	# "'ortho = weight' and 'scope = block'.")
 
 ## Set initialization method
 if (is.character(init)) 
@@ -143,7 +150,9 @@ for (l in 1:r) {
 			for (i in 1:m)
 				ortho.cnstr[[i,l-1]] <- tnsr.vec.prod(xl[[i]], 
 					global.score[,l-1], d[i]+1)
-			xl <- deflate.x(xl, ortho.cnstr[,1:(l-1)], "global")
+			# can't deflate with global orthogonality constraints
+			# unless all coefficients in 'w' are positive... a bit 
+			# cumbersome to check and implement
 		} else if (ortho == "weight" && scope == "block") {
 			ortho.cnstr <- set.ortho.mat(v = v[,1:(l-1), drop=FALSE], 
 				modes = matrix(ortho.mode[, 1:(l-1), l], m, l-1))
@@ -171,7 +180,6 @@ for (l in 1:r) {
 		init.args$x <- xl
 		if (init %in% c("cca", "svd")) 
 			init.args$w <- w	
-		# if (l == r) debug(mcca.init)
 		v0 <- do.call(mcca.init, init.args)
 	} else if (is.list(init)) {
 		v0 <- if (is.vector(init)) {
@@ -191,8 +199,6 @@ for (l in 1:r) {
 	  # v0 <- tnsr.rk1.ortho(v0, cnstr, maxit = 100L, tol = 1e-6)
 	# }
 	v0 <- scale.v(v0, type = "norm", scope = scope, check.args = FALSE)
-	
-	
 
 	## Run TMCCA
 	out <- if (optim == "bca" && scope == "block") {
@@ -210,11 +216,7 @@ for (l in 1:r) {
 	} else if (optim == "grad.rotate") {
 		mcca.gradient.rotate(x = xl, v = v0, w = w, 
 			maxit = maxit, tol = tol, verbose = verbose)
-	}	
-	objective[l] <- out$objective
-	block.score[,,l] <- out$score
-	global.score[,l] <- rowMeans(block.score[,,l]) 
-	iters[l] <- out$iters
+	}
 	
 	## Transform back canonical weights to original search space 
 	if (l > 1 && ortho == "weight" && scope == "block") {
@@ -222,10 +224,16 @@ for (l in 1:r) {
 			mat = ortho.cnstr$mat, 
 			modes = ortho.cnstr$modes, 
 			transpose.mat = TRUE)
-	}	
+	}
 	
 	
-	v[,l] <- out$v
+	## Record solution (if feasible)  
+	v[,l] <- scale.v(out$v, scope = scope, x = x, check.args = FALSE)
+	score <- canon.scores(x, v[,l])[,,1]
+	block.score[,,l] <- score
+	global.score[,l] <- rowMeans(score) 
+	objective[l] <- sum(crossprod(score) * w) / n
+	iters[l] <- out$iters
 	
 	## Check orientation of canonical weights (can the objective be
 	## increased by flipping the orientation of some canonical tensors?)
