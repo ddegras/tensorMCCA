@@ -181,7 +181,7 @@ for (it in 1:maxit) {
 	
 }								
 
-list(v = v, score = canon.scores(x, v), objective = objective[it + 1L], 
+list(v = v, objective = objective[it + 1L], 
 	iters = it, trace = objective[1:(it+1)])
 }
 
