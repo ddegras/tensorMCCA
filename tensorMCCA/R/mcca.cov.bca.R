@@ -25,8 +25,8 @@ objective[1] <- objective.internal(x, v, w)
 if (verbose) 
 	cat("\nIteration", 0, "Objective", objective[1])
 # The two lines below assume that the starting point is feasible
-vbest <- v
-objective.best <- objective[1]
+# vbest <- v
+# objective.best <- objective[1]
 
 score <- matrix(0, n, m) # canonical scores <X_it, v_i>
 s <- diag(w) # scaling term 
@@ -63,29 +63,23 @@ for (it in 1:maxit) {
 		
 		## Update canonical vectors
 		v[[i]] <- optim.block.cov(v[[i]], a, b, ortho[i,], maxit, tol)
-		
 	}								
 	lastidx <- idxi[m]
 	
 	## Calculate objective value 
 	objective[it + 1L] <- objective.internal(x, v, w)
-	if (objective[it + 1L] > objective.best) {
-		vbest <- v
-		objective.best <- objective[it + 1L]
-	}
 	if (verbose) 
 		cat("\nIteration", it, "Objective", objective[it + 1L])
 	
 	## Check convergence 
 	if (it > 1) {
 		delta <- abs(objective[it + 1] - objective[it])
-		convergence_threshold <- max(1e-15, tol * abs(objective[it]))
+		convergence_threshold <- tol * abs(objective[it])
 		if (delta <= convergence_threshold) break
 	}
 }
 
-list(v = vbest, score = canon.scores(x, vbest), 
-	objective = objective.best, iters = it, 
+list(v = v, objective = objective[it+1], iters = it, 
 	trace = objective[1:(it+1)])
 }
 
@@ -120,7 +114,7 @@ p <- mapply(head, dimx, d, SIMPLIFY = FALSE)
 ## Set up objective values
 objective <- numeric(maxit+1)
 objective[1] <- objective.internal(x, v, w)
-if (verbose && is.null(ortho)) 
+if (verbose) 
 	cat("\nIteration", 0, "Objective", objective[1])
 # Starting value typically not feasible so don't show its objective value
 
@@ -140,22 +134,13 @@ if (sweep == "cyclical") {
 	group <- matrix(unlist(group), m, ngroups, byrow = TRUE)
 }
 
-## Logical flags for datasets & associated variables to be 
-## removed from optimization in case variables become zero
-eps <- 1e-14 # numerical tolerance for zero
-rmv <- logical(m)
+## Vector norms
 nrm2v <- vector("list", m) 
 nrmt.mk <- numeric(m) # products of norms of canonical vectors
 # except for the one being optimized
 
 ## Test if the objective weights are separable
-## Recall: weights are nonnegative and add up to 1 @@@ NO
-# csumw <- colSums(w)
-# separable.w <- isTRUE(all.equal(w, tcrossprod(csumw)))
-eigw <- eigen(w, TRUE, TRUE)$values
-nonzero <- (abs(eigw) > eps)
-separable.w <- (sum(nonzero) == 1)
-
+separable.w <- (qr(w)$rank == 1)
 
 ## Ensure that orthogonality constraints are in matrix format
 if (!is.null(ortho)) {
@@ -168,8 +153,7 @@ for (it in 1:maxit) {
 	## Determine blocks of variables to update in each dataset
 	## in case of a random sweeping pattern
 	if (sweep == "random") {
-		group <- replicate(ngroups, sapply(d, sample.int, 
-			size = 1, replace = TRUE))
+		group <- replicate(ngroups, sapply(d, sample.int, size = 1))
 	}	
 
 	## Calculate squared norms of canonical vectors
@@ -178,42 +162,29 @@ for (it in 1:maxit) {
 
 	for (g in 1:ngroups) {		
 
-		## Set to zero canonical tensors that are approximately 
-		## zero and remove them from the optimization
-		for (i in 1:m) {
-			if (any(nrm2v[[i]] < p[[i]] * eps)) { 
-				v[[i]] <- lapply(p[[i]], numeric)
-				rmv[i] <- TRUE
-			} 
-		}
-		if (all(rmv)) break
-		idxg <- which(!rmv)
-		groupsize <- length(idxg)
-
 		## Create block matrix of tensor-vector products
 		## between X_it and vectors v_il in all modes 
 		## l = 1, ..., d(i) except mode k(i,g) 
 		## Each block corresponds to one dataset and the 
 		## blocks are stacked vertically
-		pg <- mapply("[", p[idxg], group[idxg, g])
-		start <- cumsum(c(0, pg[-groupsize])) + 1
+		pg <- mapply("[", p, group[, g])
+		start <- cumsum(c(0, pg[-m])) + 1
 		end <- cumsum(pg)
 		xv <- matrix(0, sum(pg), n)
 		if (!is.null(ortho)) 
 			vortho <- matrix(0, sum(pg), northo)	
-		for (ii in 1:groupsize) {
-			i <- idxg[ii]
+		for (i in 1:m) {
 			k <- group[i,g] # selected mode for optimization
 			tvprod <- tnsr.vec.prod(x[[i]], v[[i]][-k], 
 				(1:d[i])[-k]) # tensor-vector products	
-			nrmt.mk[i] <- sqrt(prod(nrm2v[[i]][-k]))	
-			if (separable.w) 
-				tvprod <- (csumw[i] / nrmt.mk[i] / sqrt(m*n)) * tvprod
-			rows <- start[ii]:end[ii]	
+			nrmt.mk[i] <- sqrt(prod(nrm2v[[i]][-k]))
+			scale.i <- ifelse(separable.w, w[i], 1) / nrmt.mk[i]
+			tvprod <- scale.i * tvprod
+			rows <- start[i]:end[i]	
 			xv[rows,] <- tvprod
 
 			## Set up orthogonality constraints
-			if (ortho.type == "weight") {			
+			if (ortho.type == "weight") {
 				for (l in 1:northo) {
 					if (d[i] == 1L) {
 						vortho[rows, l] <- ortho[[i,l]][[k]]	
@@ -226,89 +197,93 @@ for (it in 1:maxit) {
 				}
 			} else if (ortho.type == "score") {
 				for (l in 1:northo) {
-					if (d[i] == 1L) {
-						vortho[rows, l] <- ortho[[i,l]]	
-					} else {
 					tvprod <- tnsr.vec.prod(ortho[[i,l]], 
 						v[[i]][-k], (1:d[i])[-k])
 					vortho[rows, l] <- tvprod / nrmt.mk[i]
-					}
 				}				
 			}	
 		}
-		if (!is.null(ortho)) Q <- qr.Q(qr(vortho))
-			
+
+		## Find basis of solution space 
+		if (!is.null(ortho)) { 
+			qr.ortho <- qr(vortho)
+			ortho.rank <- qr.ortho$rank
+			if (ortho.rank == nrow(vortho)) next # degenerate case			
+			qq <- qr.Q(qr.ortho, 
+				complete = TRUE)[,-(1:ortho.rank), drop = FALSE]
+		}
+
 		## Update canonical vectors and objective value
 		if (separable.w) { 
 			# Case: objective weight matrix separable (SVD)
 			if (!is.null(ortho)) # orthogonality constraints
-				xv <- xv - Q %*% crossprod(Q, xv) 
-			svdxv <- if (all(dim(xv) > 2)) {
-				svds(xv, k = 1, nu = 1, nv = 0)
-			} else { svd(xv, nu = 1, nv = 0) }
-			vg <- svdxv$u
-			if (all(is.nan(vg))) 
-				vg <- rep(1/sqrt(length(vg)), length(vg))
+				xv <- crossprod(qq, xv) 
+			vg <- NULL
+			if (all(dim(xv) > 2)) {
+				svdxv <- svds(xv, k = 1, nu = 1, nv = 0)
+				if (all(!is.nan(svdxv$u))) vg <- svdxv$u		
+			} 
+			if (is.null(vg)) { 
+				svdxv <- svd(xv, nu = 1, nv = 0) 
+				vg <- svdxv$u
+			}
 		} else {
 			# Case: objective weight matrix nonseparable (EVD)
 			xv <- tcrossprod(xv)
-			# s <- m * w / n / tcrossprod(nrmt.mk)
-			for (ii in 1:groupsize) {
-				i <- idxg[ii]
-				rows <- start[ii]:end[ii] 
-				for (jj in 1:groupsize) {
-					j <- idxg[jj]
-					cols <- start[jj]:end[jj]
+			for (i in 1:m) {
+				rows <- start[i]:end[i] 
+				for (j in 1:m) {
+					cols <- start[j]:end[j]
 					xv[rows, cols] <- w[i,j] * xv[rows, cols]
 				}
 			}
-
-			## Debugging
-			# vv <- unlist(vv)
-			# objective.implicit <- crossprod(vv, xv %*% vv)
-			# objective.explicit <- objective.internal(x, v, w)
-			# objective.test.1 <- (abs(objective.implicit - 
-				# objective.explicit) < 1e-6)
-			# print(paste("Test: objective (before ortho)", objective.test.1))
 			
 			# Project on orthogonality constraints
-			if (!is.null(ortho)) { 
-				QQtxv <- Q %*% crossprod(Q, xv)
-				xv <- xv - QQtxv - t(QQtxv) + 
-					tcrossprod(QQtxv %*% Q, Q)
-			}
-			
-			# Change of variable --> scaling constraints 
-			for (ii in 1:groupsize) {
-				i <- idxg[ii]
-				rows <- start[ii]:end[ii] 
-				for (jj in 1:groupsize) {
-					j <- idxg[jj]
-					cols <- start[jj]:end[jj]
-					xv[rows, cols] <- xv[rows, cols] / nrmt.mk[i] / nrmt.mk[j]
-				}
-			}
+			if (!is.null(ortho))
+				xv <- crossprod(qq, xv %*% qq)
 			
 			# EVD	
-			eigxv <- if (all(dim(xv) > 2)) {
-				eigs_sym(xv, k = 1, which = "LA") 
-			} else { eigen(xv, TRUE) }
-			vg <- eigxv$vectors[,1]
-			if (all(is.nan(vg)))
-				vg <- rep(1/sqrt(length(vg)), length(vg))
+			vg <- NULL
+			if (all(dim(xv) > 2)) {
+				eigxv <- eigs_sym(xv, k = 1, which = "LA")
+				if (all(!is.nan(eigxv$vectors)))
+					vg <- eigxv$vectors
+			} 
+			if (is.null(vg)) { 
+				eigxv <- eigen(xv, TRUE) 
+				vg <- eigxv$vectors[,1]
+			}
 		}
 				
 		## Update canonical weight vectors
-		for (ii in 1:groupsize) {
-			i <- idxg[ii]
+		if (!is.null(ortho)) vg <- qq %*% vg
+		for (i in 1:m) {
 			k <- group[i,g]
-			idx <- start[ii]:end[ii]
-			v[[i]][[k]] <- vg[idx] / nrmt.mk[i]
+			idx <- start[i]:end[i]
+			v[[i]][[k]] <- vg[idx] * (sqrt(m) / nrmt.mk[i])
+			nrm2v[[i]][k] <- sum((v[[i]][[k]])^2)
 		}
-		v <- scale.v(v, type = "norm", scope = "global", 
-			check.args = FALSE)
-	}
-									
+		
+		## Check scaling and orthogonality constraints
+		## Lines below can be commented out when not debugging
+		# nrm.avg <- tnsr.rk1.nrm(v, "global")
+		# if (abs(nrm.avg - 1) > 1e-14) 
+			# stop("Current solution does not satisfy scaling constraints.")
+		# if (!is.null(ortho)) {
+			# for (l in 1:northo) {
+				# if (ortho.type == "weight")	{
+					# cp <- sum(tnsr.rk1.cp(v, ortho[,l]))
+				# } else {
+					# iprod <- mapply(tnsr.vec.prod, x = ortho[,l], v = v)
+					# cp <- sum(iprod)
+				# }
+				# if (abs(cp) > 1e-14)
+					# stop("Current solution does not satisfy",
+						# "orthogonality constraints.")
+			# }
+		# }
+	} # end loop over groups
+								
 	## Balance canonical weight vectors  
 	v <- scale.v(v, type = "norm", scope = "global", 
 		check.args = FALSE)
@@ -319,12 +294,14 @@ for (it in 1:maxit) {
 	## Check convergence 
 	if (it > 1) {
 		delta <- abs(objective[it + 1] - objective[it])
-		rel_tol <- max(1e-15, tol * abs(objective[it]))
-		if (delta <= rel_tol) break
+		convergence_threshold <- tol * abs(objective[it])
+		if (delta <= convergence_threshold) break
 	}
 }
 
-list(v = v, score = canon.scores(x, v), objective = objective[it+1], 
+#@@@@ ADD AN ORTHOGONALITY CHECK BEFORE RETURNING v
+
+list(v = v, objective = objective[it+1], 
 	iters = it, trace = objective[1:(it+1)])
 
 }
