@@ -1,5 +1,9 @@
-check.arguments <- function(x, v = NULL, w = NULL)
+check.arguments <- function(x, ...)
 {
+dots <- list(...)
+argnames <- c("v", "w", "r", "objective", "scope", "optim", "ortho")
+for (arg in argnames) assign(arg, dots[[arg]])
+
 ## Check argument types
 stopifnot(is.list(x))
 test <- all(sapply(x, is.numeric))
@@ -8,6 +12,9 @@ if (!test)
 if (!(is.null(v) || is.list(v)))
 	stop("Argument 'v' must be left unspecified (NULL) or be a list.")
 stopifnot(is.null(w) || is.numeric(w))
+	
+## Check the required number of canonical components
+stopifnot(is.null(r) || r > 0) 	
 	
 ## Data dimensions
 if (!(is.null(v) || length(x) == NROW(v)))
@@ -24,8 +31,8 @@ if (!all(n == n[1L]))
 		"the same dimension in the last mode."))
 
 ## Check that there are at least 2 datasets and 2 instances 
-# if (length(x) < 2L)
-	# stop("Make sure that 'x' has length at least 2 (number of datasets).")
+if (length(x) < 2L)
+	stop("Make sure that 'x' has length at least 2 (number of datasets).")
 if (n[1] < 2L) 
 	stop(paste("Make sure that the arrays in 'x'",
 		"have their last dimension at least 2 (number of instances)."))
@@ -40,14 +47,11 @@ if (length(v) > 0) {
 	if (NROW(v) != m) 
 		stop("Argument 'v' must have its number of rows (if matrix) ",
 			"or length (if vector) equal to the length of 'x'.")
-	r <- NCOL(v)
-	if (!is.matrix(v)) dim(v) <- c(m, r)
+	if (!is.matrix(v)) dim(v) <- c(m, NCOL(v))
 	d <- sapply(dimx, length) - 1L
 	p <- mapply(head, dimx, d)
-	p[d == 0] <- 1
-	d[d == 0] <- 1 
 	for (i in 1:m) {
-		for (l in 1:r) {
+		for (l in 1:NCOL(v)) {
 			if (length(v[[i, l]]) != d[i])
 				stop("Component v[[", i, ",", l, "]] ",
 				"must a list of length the number of dimensions ",
@@ -73,6 +77,33 @@ if (!is.null(w)) {
 		"to the length of 'x' (the number of datasets)."))
 	stopifnot(all(w >= 0) && any(w > 0))	
 }
+
+## Check compatibility of optimization method and orthogonality constraints
+##  for 'mcca.cov'
+test1 <- (!is.null(objective) && !is.null(optim) && !is.null(r))
+test2 <- (!is.null(ortho) || !is.null(scope))
+if (test1 && test2 && objective == "cov") {
+	if (optim %in% c("grad.scale", "grad.rotate") && r > 1 &&
+		(ortho == "score" || scope == "global"))
+		stop("The gradient-based methods do not support orthogonality ",
+		"constraints on canonical scores nor do they support global ",
+		"orthogonality constraints. If 'optim' is set to 'grad.scale' ",
+		"or 'grad.rotate', please either set 'r = 1' or set ",
+		"'ortho = weight' and 'scope = block'.")
+}
+
+## Check compatibility of optimization method and orthogonality constraints
+##  for 'mcca.cor'
+test2 <- !is.null(ortho)
+if (test1 && test2 && objective == "cor") { 
+	if (optim %in% c("grad.scale", "grad.rotate") && r > 1 && 
+		ortho == "score")
+		stop("The gradient-based methods do not support orthogonality ",
+		"constraints on canonical scores. ", 
+		"If 'optim' is set to 'grad.scale' or 'grad.rotate', ",
+		"please either set 'r = 1' or set 'ortho = weight'.")
+}
+
 
 # NULL
 }
