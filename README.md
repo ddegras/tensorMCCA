@@ -5,8 +5,8 @@ Tensor-based Multiple Canonical Correlation Analysis
 
 **To install the `R` package:**
 ```
-library(devtools)
-install_github("https://github.com/ddegras/tensorMCCA", subdir = "tensorMCCA")
+library(pak)
+pak::pak("ddegras/tensorMCCA/tensorMCCA")
 ```
 
 **Main functions:**
@@ -15,4 +15,4 @@ install_github("https://github.com/ddegras/tensorMCCA", subdir = "tensorMCCA")
 -  Initialization: `mcca.init.cca`, `mcca.init.svd`, `mcca.init.random` 
 -  Permutation tests: `permutation.test`
 -  Bootstrap confidence intervals: `mcca.boot`, `mcca.boot.ci`
--  Model simulation: `simulate.factor.model`
+-  Model simulation: `simulate.factor.model.cov`, `simulate.factor.model.cor`
