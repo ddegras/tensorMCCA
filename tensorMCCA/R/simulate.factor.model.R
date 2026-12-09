@@ -200,9 +200,10 @@ for (i in 1:m) {
 		stopifnot(all(eig$values >= -(1e-14)))
 		k <- sum(eig$values > 0)
 		noise <- if (k == 0) {
-			numeric(pp[i] * n) } else {
-			matrix(rnorm(n*k), n, k) %*% 
-				(t(eig$vectors[,1:k]) * sqrt(eig$values[1:k]))
+			numeric(pp[i] * n) 
+		} else { 
+			sweep(eig$vectors[,1:k], 2, sqrt(eig$values[1:k]), "*") %*% 
+			matrix(rnorm(n*k), k, n)
 		}
 	}
 	dim(noise) <- c(p[[i]], n)		
@@ -230,7 +231,7 @@ list(x = x, v = v, score = score)
 
 # X(i,t) = A(i) [sum(l=1:p(i)) (s(t,l) + e(i,t,l)) V(i,l)] 
 # with A(i) square root covariance operator and V(i,l) rank-1
-# var(s(t,l) + e(i,t,l)) = 1
+# var(s(t,l) + e(i,t,l)) = 1, s(t,l) = 0 for l > r
 
 simulate.factor.model.cor <- function(n, p, r, score.var, x.cov = NULL, 
 	ortho.v = c("cyclical", "random", "alldim", "maxdim", "none"),
@@ -242,6 +243,7 @@ m <- length(p)
 pp <- sapply(p, prod)
 stopifnot(r >= 0)
 r <- as.integer(r)
+r <- min(r, pp)
 if (is.character(ortho.v)) ortho.v <- match.arg(ortho.v)
 
 ## Preprocess score variance
@@ -251,16 +253,15 @@ score.var <- rep_len(score.var, r)
 score.var <- sort(score.var, decreasing = TRUE)
 
 ## Preprocess data covariance
-if (is.null(x.cov)) {
-	x.cov <- replicate(m, 1, FALSE)
-} else if (is.numeric(x.cov)) {
+if (is.numeric(x.cov)) {
+	if (any(x.cov < 0)) 
+		stop("If 'x.cov' is a numeric vector, its entries ",
+			"represent variances and must be nonnegative.")
 	x.cov <- rep_len(x.cov, m)
-	x.cov <- as.list(t(x.cov))
 } else if (is.list(x.cov)) {
-	err <- paste("If 'x.cov' is specified as a list,",
-		"please make sure the list has the same length as 'p'",
-		"and contains square matrices with dimensions that match 'p'",
-		"(total number of tensor elements).")
+	err <- paste("If 'x.cov' is specified as a list, ",
+		"it must have the same length as 'p' and contain ",
+		"square matrices whose dimensions match 'p'.")
 	test <- logical(4)
 	test["length"] <- all(length(x.cov == m))
 	test["type"] <- all(sapply(x.cov, is.matrix))
@@ -271,14 +272,12 @@ if (is.null(x.cov)) {
 }
 
 ## Calculate square root covariance matrices
-idx <- which(sapply(x.cov,is.matrix))
-for (i in idx)
-	x.cov[[i]] <- chol(x.cov[[i]])
+if (is.list(x.cov))
+	sqrt.x.cov <- lapply(x.cov, chol)
 
 ## Generate factor loadings
 if (r == 0) {
-	v <- vector("list", m)
-	for (i in 1:m) v[[i]] <- lapply(p[[i]], numeric)
+	v <- NULL
 } else {
 	v <- simulate.v(p, r, 1, ortho.v)
 }
@@ -286,8 +285,8 @@ if (r == 0) {
 ## Generate factors = scores
 if (r > 0) {
 	s <- sapply(sqrt(score.var), function(sig) rep(rnorm(n, 0, sig), m))
-	eps <- sapply(sqrt(1-score.var), function(sig) rnorm(m*n, 0, sig))
-	score <- s + eps
+	e <- sapply(sqrt(1-score.var), function(sig) rnorm(m*n, 0, sig))
+	score <- s + e
 	dim(score) <- c(n,m,r)
 } else {
 	score <- NULL
@@ -299,11 +298,15 @@ for (i in 1:m) {
 	xx <- matrix(rnorm(n*pp[i]), pp[i], n)
 	if (r > 0) {
 		vi <- sapply(v[i,], outer.prod.nodim)
-		xx <- xx + tcrossprod(vi, score[,i,] - crossprod(xx, vi))
+		vvi <- if (ortho.v == "none") qr.Q(qr(vi)) else vi
+		xx <- xx - vvi %*% crossprod(vvi, xx)
+		xx <- xx + tcrossprod(vi, score[,i,])
 	}
-	x[[i]] <- if (is.matrix(x.cov[[i]])) {
-		crossprod(x.cov[[i]], xx)
-	} else x.cov[[i]] * xx
+	if (is.numeric(x.cov)) {
+		x[[i]] <- sqrt(x.cov[i]) * xx
+	} else if (is.list(x.cov)) {
+		x[[i]] <- crossprod(sqrt.x.cov, xx)
+	}
 	dim(x[[i]]) <- c(p[[i]], n)
 }
 
