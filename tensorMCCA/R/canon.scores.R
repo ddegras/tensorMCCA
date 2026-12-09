@@ -17,7 +17,10 @@ for (i in 1:m) {
 	}
 }
 dimx <- lapply(x, dim)
-n <- tail(dimx[[1]], 1) 
+n <- sapply(dimx, tail, 1)
+if (any(n != n[1])) 
+	stop("All arrays in 'x' must have the same last dimension.")
+n <- n[1] 
 d <- sapply(dimx, length) - 1L 
 if (is.null(dim(v))) {
 	dim(v) <- c(length(v), 1)
